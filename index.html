@@ -931,34 +931,39 @@ window.SMsync={push(){},pushPH(){},box(el){el.innerHTML='<h3 style="font-size:24
 </script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getAuth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getAuth,signInAnonymously,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {initializeFirestore,persistentLocalCache,doc,setDoc,onSnapshot,getDoc} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 const cfg={apiKey:"AIzaSyAFdZrDzJdC80hPcv8he_g9yz9P4EzQSys",authDomain:"ma-famille-8909e.firebaseapp.com",projectId:"ma-famille-8909e",storageBucket:"ma-famille-8909e.firebasestorage.app",messagingSenderId:"1042318782108",appId:"1:1042318782108:web:1e4eb5d9a58f3571f4c759"};
-const A=window.__SMapp;let user=null,status="",unsub=[],tS=null,tP=null,ready=false,lastRemoteS=0,lastRemoteP=0,installEvt=null;
+const A=window.__SMapp;let user=null,status="",unsub=[],tS=null,tP=null,ready=false,installEvt=null,FAM="";
+try{FAM=localStorage.getItem("sm-code")||""}catch(e){}
+const hm=location.hash.match(/famille=([A-Za-z0-9]{12,})/);if(hm){FAM=hm[1];try{localStorage.setItem("sm-code",FAM)}catch(e){}history.replaceState(null,"",location.pathname+location.search)}
 let app,auth,db;
 try{app=initializeApp(cfg);auth=getAuth(app);db=initializeFirestore(app,{localCache:persistentLocalCache()})}catch(e){status="La synchronisation n'a pas pu démarrer."}
-const dS=()=>doc(db,"supermaths","etat"),dP=()=>doc(db,"supermaths","photos");
+const dS=()=>doc(db,"supermaths",FAM,"donnees","etat"),dP=()=>doc(db,"supermaths",FAM,"donnees","photos");
 const setStatus=t=>{status=t;const b=document.getElementById("syncBox");if(b)box(b)};
-async function start(){unsub.forEach(f=>f());unsub=[];ready=false;setStatus("Synchronisation en cours…");
+const errMsg=e=>/permission/i.test(String(e&&e.code||e))?"Ce code n'a pas accès. Vérifie le code et les règles Firestore.":"Hors ligne pour l'instant : les données se mettront à jour au retour d'Internet.";
+async function start(){unsub.forEach(f=>f());unsub=[];ready=false;if(!user||!FAM){setStatus("");return}setStatus("Synchronisation en cours…");
  try{const [rs,rp]=await Promise.all([getDoc(dS()),getDoc(dP())]);const L=A.getS(),LP=A.getPH();
-  if(rs.exists()){const r=JSON.parse(rs.data().json||"{}");if((L.bank||0)>(r.bank||0)&&(L.updatedAt||0)>(r.updatedAt||0))await pushNow();else{lastRemoteS=r.updatedAt||0;A.applyS(r)}}else await pushNow();
-  if(rp.exists()){const r=JSON.parse(rp.data().json||"{}");if((LP._t||0)>(r._t||0))await pushPHNow();else{lastRemoteP=r._t||0;A.applyPH(r)}}else if(Object.keys(LP).length)await pushPHNow();
- }catch(e){setStatus(errMsg(e))}
- unsub.push(onSnapshot(dS(),snap=>{if(!snap.exists()||snap.metadata.hasPendingWrites)return;const r=JSON.parse(snap.data().json||"{}");if((r.updatedAt||0)>(A.getS().updatedAt||0)){lastRemoteS=r.updatedAt;A.applyS(r)}}));
- unsub.push(onSnapshot(dP(),snap=>{if(!snap.exists()||snap.metadata.hasPendingWrites)return;const r=JSON.parse(snap.data().json||"{}");if((r._t||0)>(A.getPH()._t||0)){lastRemoteP=r._t;A.applyPH(r)}}));
+  if(rs.exists()){const r=JSON.parse(rs.data().json||"{}");if((L.bank||0)>(r.bank||0)&&(L.updatedAt||0)>(r.updatedAt||0))await pushNow();else A.applyS(r)}else await pushNow();
+  if(rp.exists()){const r=JSON.parse(rp.data().json||"{}");if((LP._t||0)>(r._t||0))await pushPHNow();else A.applyPH(r)}else if(Object.keys(LP).length)await pushPHNow();
+ }catch(e){setStatus(errMsg(e));return}
+ unsub.push(onSnapshot(dS(),snap=>{if(!snap.exists()||snap.metadata.hasPendingWrites)return;const r=JSON.parse(snap.data().json||"{}");if((r.updatedAt||0)>(A.getS().updatedAt||0))A.applyS(r)},e=>setStatus(errMsg(e))));
+ unsub.push(onSnapshot(dP(),snap=>{if(!snap.exists()||snap.metadata.hasPendingWrites)return;const r=JSON.parse(snap.data().json||"{}");if((r._t||0)>(A.getPH()._t||0))A.applyPH(r)},e=>setStatus(errMsg(e))));
  ready=true;setStatus("Synchronisé")}
-async function pushNow(){if(!user)return;const S=A.getS();await setDoc(dS(),{json:JSON.stringify(S),updatedAt:S.updatedAt||Date.now(),par:user.email||""})}
-async function pushPHNow(){if(!user)return;const P=A.getPH();await setDoc(dP(),{json:JSON.stringify(P),updatedAt:P._t||Date.now()})}
-const errMsg=e=>/permission/i.test(String(e&&e.code||e))?"Ce compte n'a pas accès. Vérifie les règles Firestore.":"Hors ligne pour l'instant : les données se mettront à jour au retour d'Internet.";
-function push(){if(!user||!ready)return;clearTimeout(tS);tS=setTimeout(()=>pushNow().then(()=>setStatus("Synchronisé")).catch(e=>setStatus(errMsg(e))),1200)}
-function pushPH(){if(!user||!ready)return;clearTimeout(tP);tP=setTimeout(()=>pushPHNow().then(()=>setStatus("Synchronisé")).catch(e=>setStatus(errMsg(e))),800)}
-async function login(){const p=new GoogleAuthProvider();p.setCustomParameters({prompt:"select_account"});try{await signInWithPopup(auth,p)}catch(e){if(/popup|cancelled-popup|operation-not-supported/i.test(e.code||""))await signInWithRedirect(auth,p);else setStatus("La connexion n'a pas fonctionné. Réessaie.")}}
+async function pushNow(){if(!user||!FAM)return;const S=A.getS();await setDoc(dS(),{json:JSON.stringify(S),updatedAt:S.updatedAt||Date.now()})}
+async function pushPHNow(){if(!user||!FAM)return;const P=A.getPH();await setDoc(dP(),{json:JSON.stringify(P),updatedAt:P._t||Date.now()})}
+function push(){if(!ready)return;clearTimeout(tS);tS=setTimeout(()=>pushNow().then(()=>setStatus("Synchronisé")).catch(e=>setStatus(errMsg(e))),1200)}
+function pushPH(){if(!ready)return;clearTimeout(tP);tP=setTimeout(()=>pushPHNow().then(()=>setStatus("Synchronisé")).catch(e=>setStatus(errMsg(e))),800)}
+function connect(){if(!auth){setStatus("La synchronisation n'a pas pu démarrer.");return}if(user)start();else signInAnonymously(auth).catch(e=>setStatus(errMsg(e)))}
 function box(el){const ins=installEvt?`<button class="tb" id="syInstall">Installer l'application</button>`:"";
- el.innerHTML=`<h3 style="font-size:24px">Synchronisation</h3>${user?`<p style="margin:0;font-size:15px">Connecté avec <b>${user.email}</b>. La progression, les collants, les réglages et les photos suivent sur tous les appareils connectés.</p><p style="margin:4px 0;font-size:15px"><b>${status||"…"}</b></p><div class="prow"><button class="tb" id="syOut">Se déconnecter</button>${ins}</div>`:`<p style="margin:0;font-size:15px">Connecte-toi une fois sur chaque appareil pour retrouver la progression partout. ${status&&!/en cours/.test(status)?"<b>"+status+"</b>":""}</p><div class="prow"><button class="btn wht" id="syIn" style="font-size:20px">Se connecter avec Google</button>${ins}</div>`}`;
- const i=el.querySelector("#syIn");if(i)i.onclick=login;const o=el.querySelector("#syOut");if(o)o.onclick=()=>signOut(auth);const n=el.querySelector("#syInstall");if(n)n.onclick=async()=>{installEvt.prompt();await installEvt.userChoice;installEvt=null;box(el)}}
+ el.innerHTML=`<h3 style="font-size:24px">Synchronisation</h3>${FAM?`<p style="margin:0;font-size:15px">Cet appareil est branché au code de famille. La progression, les collants, les réglages et les photos suivent sur tous les appareils branchés.</p><p style="margin:4px 0;font-size:15px"><b>${status||"Connexion…"}</b></p><div class="prow"><button class="tb" id="syRetry">Réessayer</button><button class="tb" id="syOff">Débrancher cet appareil</button>${ins}</div>`:`<p style="margin:0;font-size:15px">Entre le code de famille une seule fois sur chaque appareil pour retrouver la progression partout.</p><div class="prow"><input id="syCode" placeholder="Code de famille" autocomplete="off" style="font:inherit;padding:8px 10px;border:3px solid #14142b;border-radius:10px;flex:1;min-width:0"><button class="btn wht" id="syGo" style="font-size:20px">Brancher</button>${ins}</div>${status?`<p style="margin:4px 0;font-size:15px"><b>${status}</b></p>`:""}`}`;
+ const g=el.querySelector("#syGo");if(g)g.onclick=()=>{const v=el.querySelector("#syCode").value.trim().replace(/.*famille=/,"");if(!/^[A-Za-z0-9]{12,}$/.test(v)){setStatus("Ce code n'est pas valide.");return}FAM=v;try{localStorage.setItem("sm-code",v)}catch(e){}connect();box(el)};
+ const r=el.querySelector("#syRetry");if(r)r.onclick=connect;
+ const o=el.querySelector("#syOff");if(o)o.onclick=()=>{unsub.forEach(f=>f());unsub=[];ready=false;FAM="";try{localStorage.removeItem("sm-code")}catch(e){}setStatus("")};
+ const n=el.querySelector("#syInstall");if(n)n.onclick=async()=>{installEvt.prompt();await installEvt.userChoice;installEvt=null;box(el)}}
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;const b=document.getElementById("syncBox");if(b)box(b)});
 window.SMsync={push,pushPH,box};
-if(auth){getRedirectResult(auth).catch(()=>{});onAuthStateChanged(auth,u=>{user=u;if(u)start();else{unsub.forEach(f=>f());unsub=[];ready=false;setStatus("")}})}
+if(auth){onAuthStateChanged(auth,u=>{user=u;if(u)start();else if(FAM)signInAnonymously(auth).catch(e=>setStatus(errMsg(e)))})}
 </script>
 </body>
 </html>
