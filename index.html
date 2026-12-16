@@ -421,7 +421,7 @@ const NQ=8;
 
 /* ---------- sauvegarde ---------- */
 const KEY="superMaths.v2";
-let S={name:"",started:false,lv:{},mast:{},best:{},bank:0,voice:true,rate:0.92,names:{},own:null,toolOff:{},toolUse:{},abTotal:true,showCounts:false,hideW:{},hideT:{},hideX:{}};
+let S={name:"",started:false,lv:{},mast:{},best:{},bank:0,voice:true,rate:0.92,names:{},own:null,toolOff:{},toolUse:{},abTotal:true,showCounts:false,hideW:{},hideT:{},hideX:{},azure:null};
 try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s)S=Object.assign(S,s);else{const o=JSON.parse(localStorage.getItem("superMaths.v1")||"null");if(o){S.name=o.name||"";S.started=!!o.hero;S.voice=o.voice!==false;S.rate=o.rate||.92;S.bank=Object.values(o.stars||{}).reduce((a,b)=>a+b,0)}}}catch(e){}
 const save=()=>{S.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}try{window.SMsync&&window.SMsync.push()}catch(e){}};
 const pname=()=>S.name||"Le héros";
@@ -439,13 +439,80 @@ const STAR=(on=true,s=24)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}">
 /* ---------- voix et sons ---------- */
 const SPK='<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="#14142b"/><path d="M16 8a5 5 0 0 1 0 8" fill="none" stroke="#14142b" stroke-width="2.4" stroke-linecap="round"/></svg>';
 const txt=h=>{const d=document.createElement("div");d.innerHTML=h;return d.textContent.replace(/\s+/g," ").trim()};
-const sayable=t=>t.replace(/</g," plus petit que ").replace(/>/g," plus grand que ").replace(/−/g," moins ").replace(/\+/g," plus ").replace(/ = /g," égale ").replace(/(\d+) h (\d+) min/g,"$1 heures $2").replace(/(\d+) h\b/g,"$1 heures");
+const sayable=t=>t.replace(/</g," plus petit que ").replace(/>/g," plus grand que ").replace(/−/g," moins ").replace(/\+/g," plus ").replace(/ = /g," égale ").replace(/(\d+) h (\d+) min/g,"$1 heures $2").replace(/(\d+) h/g,"$1 heures");
+
+const AZ_VOICES=[
+  {id:"fr-CA-SylvieNeural",label:"Sylvie (Québec, femme)"},
+  {id:"fr-CA-ThierryNeural",label:"Thierry (Québec, homme)"},
+  {id:"fr-CA-AntoineNeural",label:"Antoine (Québec, homme)"},
+  {id:"fr-CA-JeanNeural",label:"Jean (Québec, homme)"}
+];
+const azCfg=()=>S.azure||null;
+const azCache=new Map();
+let curAudio=null,sayGen=0;
+
 let voice=null;
 const frVoices=()=>("speechSynthesis" in window?speechSynthesis.getVoices():[]).filter(x=>/^fr/i.test(x.lang));
 const vScore=x=>(/fr[-_]CA/i.test(x.lang)?3:0)+(/premium/i.test(x.name)?7:0)+(/enhanced|amélior|ameliore/i.test(x.name)?6:0)+(/natural|neural|naturel|online|en ligne/i.test(x.name)?6:0)+(/google/i.test(x.name)?4:0)+(/compact/i.test(x.name)?-4:0);
 function pickVoice(){const v=frVoices();let pref="";try{pref=localStorage.getItem("sm-voice")||""}catch(e){}voice=v.find(x=>x.name===pref)||v.slice().sort((a,b)=>vScore(b)-vScore(a))[0]||null}
 if("speechSynthesis" in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
-function say(t){if(!S.voice||!("speechSynthesis" in window)||!t)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=voice?voice.lang:"fr-CA";if(voice)u.voice=voice;u.rate=S.rate;u.pitch=1.05;speechSynthesis.speak(u)}catch(e){}}
+
+function stopSay(){
+  sayGen++;
+  if(curAudio){try{curAudio.pause();curAudio.currentTime=0}catch(e){}curAudio=null}
+  if("speechSynthesis" in window)try{speechSynthesis.cancel()}catch(e){}
+}
+
+function sayLocal(t){
+  if(!("speechSynthesis" in window)||!t)return;
+  try{
+    const u=new SpeechSynthesisUtterance(t);
+    u.lang=voice?voice.lang:"fr-CA";
+    if(voice)u.voice=voice;
+    u.rate=S.rate;u.pitch=1.05;
+    speechSynthesis.speak(u);
+  }catch(e){}
+}
+
+async function say(t){
+  if(!S.voice||!t)return;
+  stopSay();
+  const gen=sayGen;
+  const az=azCfg();
+  if(!az||!az.key||!az.region||!navigator.onLine){sayLocal(t);return}
+
+  const vName=az.voice||"fr-CA-SylvieNeural";
+  const ratePct=Math.round((S.rate-1)*100);
+  const rateStr=(ratePct>=0?"+":"")+ratePct+"%";
+  const cacheKey=`${vName}|${rateStr}|${t}`;
+
+  try{
+    let url=azCache.get(cacheKey);
+    if(!url){
+      const ssml=`<speak version='1.0' xml:lang='fr-CA'><voice name='${vName}'><prosody rate='${rateStr}'>${esc(t)}</prosody></voice></speak>`;
+      const res=await fetch(`https://${az.region}.tts.speech.microsoft.com/cognitiveservices/v1`,{
+        method:"POST",
+        headers:{
+          "Ocp-Apim-Subscription-Key":az.key,
+          "Content-Type":"application/ssml+xml",
+          "X-Microsoft-OutputFormat":"audio-24khz-48kbitrate-mono-mp3"
+        },
+        body:ssml
+      });
+      if(!res.ok)throw new Error("HTTP "+res.status);
+      const blob=await res.blob();
+      url=URL.createObjectURL(blob);
+      if(azCache.size>120){const first=azCache.keys().next().value;URL.revokeObjectURL(azCache.get(first));azCache.delete(first)}
+      azCache.set(cacheKey,url);
+    }
+    if(gen!==sayGen)return;
+    curAudio=new Audio(url);
+    await curAudio.play();
+  }catch(e){
+    if(gen===sayGen)sayLocal(t);
+  }
+}
+
 let AC=null;
 function tone(f,d,type="triangle",t0=0,vol=.18){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const t=AC.currentTime+t0,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+d)}catch(e){}}
 const sfx={good(){[523,659,784].forEach((f,i)=>tone(f,.18,"triangle",i*.08))},bad(){tone(220,.25,"sine");tone(180,.3,"sine",.12)},zap(){tone(900,.15,"sawtooth",0,.07);tone(500,.2,"square",.05,.05)},win(){[523,659,784,1046,784,1046].forEach((f,i)=>tone(f,.22,"triangle",i*.12))},tap(){tone(660,.05,"sine",0,.08)}};
@@ -760,7 +827,7 @@ function finish(){const stars=M.err<=1?3:M.err<=3?2:1;S.bank+=stars;const hid=cu
   revealCards($("reveal"),gains);
   say(`${$("resTitle").textContent} Tu gagnes ${stars} étoile${stars>1?"s":""}. ${msg}${gains.length?` Et ${gains.length>1?gains.length+" nouveaux collants":"un nouveau collant"} pour ton cahier !`:""}`);confetti()},700)}
 function confetti(){const c=["#ffd23f","#e63946","#3b82f6","#2f9e44","#fff"];for(let i=0;i<60;i++){const d=document.createElement("i");d.className="conf";d.style.left=Math.random()*100+"vw";d.style.background=P(c);d.style.animationDuration=(1.8+Math.random()*1.8)+"s";d.style.animationDelay=Math.random()*.6+"s";document.body.appendChild(d);setTimeout(()=>d.remove(),4200)}}
-$("quitBtn").addEventListener("click",()=>{sfx.tap();closeTools();try{speechSynthesis.cancel()}catch(e){}openWorld(M.w.id)});
+$("quitBtn").addEventListener("click",()=>{sfx.tap();closeTools();stopSay();openWorld(M.w.id)});
 $("sayBtn").addEventListener("click",()=>{if(M&&M.Q)say(M.Q.s)});
 $("qtext").addEventListener("click",()=>{if(M&&M.Q)say(M.Q.s)});
 $("resMap").addEventListener("click",()=>{sfx.tap();renderMap();show("map")});
@@ -883,7 +950,16 @@ function renderParent(){const pp=$("ppanel");if(!gate||!gate.ok){const a=R(4,9),
  ${(()=>{const r=Object.entries(S.toolUse).filter(([k])=>k.includes("@")).sort((a,b)=>b[1]-a[1]).slice(0,6);return r.length?`<p style="margin:0;font-size:14px">Outils les plus utilisés pendant les missions : ${r.map(([k,n])=>{const [t,key]=k.split("@"),[w,tid]=key.split("."),tr=TRACKS[w]&&TRACKS[w].find(x=>x.id===tid);return `${TOOLS.find(x=>x[0]===t)[1]} en ${tr?tr.name.toLowerCase():"mission surprise"} (${n})`}).join(", ")}.</p>`:""})()}
  <p style="margin:0;font-size:14px">Cahier de collants : ${ownCount()} sur ${allCount()}.</p>
  <label class="tog"><input type="checkbox" id="pVoice" ${S.voice?"checked":""}> Lire les consignes à voix haute</label>
- <h3 style="font-size:24px">Voix</h3>
+ ${(()=>{const az=azCfg()||{key:"",region:"canadacentral",voice:"fr-CA-SylvieNeural"};return `
+ <h3 style="font-size:24px">Voix Azure (synchronisée)</h3>
+ <p style="margin:0;font-size:15px">Entre ta clé Azure Speech pour utiliser les voix québécoises naturelles. Elle est synchronisée avec ton code de famille. Hors ligne, l'app utilise la voix de l'appareil.</p>
+ <div class="prow">
+   <input id="azKey" type="password" value="${esc(az.key)}" placeholder="Clé API Azure" style="font:inherit;padding:6px 10px;border:3px solid #14142b;border-radius:10px;flex:2;min-width:140px">
+   <input id="azReg" value="${esc(az.region)}" placeholder="Région (ex: canadacentral)" style="font:inherit;padding:6px 10px;border:3px solid #14142b;border-radius:10px;flex:1;min-width:120px">
+ </div>
+ <div style="display:grid;gap:6px">${AZ_VOICES.map(v=>`<label class="tog"><input type="radio" name="azv" data-azv="${v.id}" ${(az.voice||"fr-CA-SylvieNeural")===v.id?"checked":""}> ${v.label}</label>`).join("")}</div>
+ `})()}
+ <h3 style="font-size:24px">Voix de l'appareil (secours hors ligne)</h3>
  <p style="margin:0;font-size:15px">Les voix viennent de cet appareil. L'app choisit la plus naturelle, mais tu peux en essayer d'autres.</p>
  <div style="display:grid;gap:6px">${frVoices().sort((a,b)=>vScore(b)-vScore(a)).map(x=>`<div class="prow"><label class="tog" style="flex:1"><input type="radio" name="pv" data-vn="${esc(x.name)}" ${voice&&voice.name===x.name?"checked":""}> ${esc(x.name)} <span style="font-size:13px;color:#556">${esc(x.lang)}</span></label><button class="tb" data-vlisten="${esc(x.name)}">Écouter</button></div>`).join("")||'<p style="margin:0">Aucune voix française trouvée sur cet appareil.</p>'}</div>
  <label class="tog">Vitesse de la voix <input type="range" id="pRate" min="0.6" max="1.2" step="0.05" value="${S.rate}" style="flex:1;width:auto;height:auto"></label>
@@ -902,7 +978,7 @@ const _rp=renderParent;renderParent=function(){_rp();const b=$("syncBox");if(b&&
 $("parentBtn").addEventListener("click",()=>{sfx.tap();gate=null;renderParent();show("par")});
 $("ppanel").addEventListener("click",e=>{const k=e.target.closest("#gpad [data-k]");if(k){padKey(k.dataset.k,$("gpad"),v=>{if(+v===gate.a){gate.ok=true;renderParent()}else{sfx.bad();gate=null;renderParent()}});return}
  const adj=e.target.closest("[data-adj]");if(adj){const key=adj.dataset.k,[w,t]=key.split("."),tr=TRACKS[w].find(x=>x.id===t);S.lv[key]=Math.max(0,Math.min(tr.steps.length-1,stepOf(w,t)+ +adj.dataset.adj));delete S.mast[key];save();sfx.tap();renderParent();return}
- const vt=e.target.closest("button[data-vlisten]");if(vt){const v=frVoices().find(x=>x.name===vt.dataset.vlisten);if(v&&"speechSynthesis" in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance("Bonjour ! Combien font 3 plus 2 ?");u.voice=v;u.lang=v.lang;u.rate=S.rate;speechSynthesis.speak(u)}return}
+ const vt=e.target.closest("button[data-vlisten]");if(vt){const v=frVoices().find(x=>x.name===vt.dataset.vlisten);if(v&&"speechSynthesis" in window){stopSay();const u=new SpeechSynthesisUtterance("Bonjour ! Combien font 3 plus 2 ?");u.voice=v;u.lang=v.lang;u.rate=S.rate;speechSynthesis.speak(u)}return}
  const hs=e.target.closest("[data-hs]");if(hs){const inp=$("ppanel").querySelector(`[data-hn="${hs.dataset.hs}"]`),v=inp.value.trim();if(v)S.names[hs.dataset.hs]=v.slice(0,20);save();const was=S.voice;S.voice=true;say(v||HEROES.find(h=>h.id===hs.dataset.hs).name);S.voice=was;return}
  const id=e.target.id;
  if(id==="pTest"){const was=S.voice;S.voice=true;say(`Bonjour${S.name?" "+S.name:""} ! Voici ma voix de super-héros.`);S.voice=was}
@@ -911,7 +987,17 @@ $("ppanel").addEventListener("click",e=>{const k=e.target.closest("#gpad [data-k
  if(id==="pShowAll"){S.hideW={};S.hideT={};S.hideX={};save();renderParent()}
  const pr=e.target.closest("[data-phx]");if(pr){delete PH[pr.dataset.phx];savePH();renderParent()}
  if(id==="pYes"){S.lv={};S.mast={};S.best={};S.bank=0;S.own=HEROES.map(h=>"p:"+h.poses[0]);S.toolUse={};save();renderParent()}});
-$("ppanel").addEventListener("change",e=>{if(e.target.id==="pVoice")S.voice=e.target.checked;if(e.target.id==="pRate")S.rate=+e.target.value;if(e.target.id==="pName")S.name=e.target.value.trim().slice(0,14);if(e.target.dataset.hn){const v=e.target.value.trim().slice(0,20);if(v)S.names[e.target.dataset.hn]=v;else delete S.names[e.target.dataset.hn]}if(e.target.dataset.tool){if(e.target.checked)delete S.toolOff[e.target.dataset.tool];else S.toolOff[e.target.dataset.tool]=true}if(e.target.id==="pCnt")S.showCounts=e.target.checked;if(e.target.dataset.vn){try{localStorage.setItem("sm-voice",e.target.dataset.vn)}catch(_){}pickVoice();const was=S.voice;S.voice=true;say("Bonjour ! Je suis ta voix de super-héros.");S.voice=was}if(e.target.dataset.vw){if(e.target.checked)delete S.hideW[e.target.dataset.vw];else S.hideW[e.target.dataset.vw]=true}if(e.target.dataset.vt){if(e.target.checked)delete S.hideT[e.target.dataset.vt];else S.hideT[e.target.dataset.vt]=true}if(e.target.dataset.vx){if(e.target.checked)delete S.hideX[e.target.dataset.vx];else S.hideX[e.target.dataset.vx]=true}if(e.target.dataset.ph){loadPhoto(e.target.dataset.ph,e.target.files[0]);return}if(e.target.dataset.vw||e.target.dataset.vt||e.target.dataset.vx){save();renderParent();return}if(e.target.id==="pFree")S.freeDraw=e.target.checked;save()});
+$("ppanel").addEventListener("change",e=>{if(e.target.id==="pVoice")S.voice=e.target.checked;if(e.target.id==="pRate")S.rate=+e.target.value;if(e.target.id==="pName")S.name=e.target.value.trim().slice(0,14);if(e.target.dataset.hn){const v=e.target.value.trim().slice(0,20);if(v)S.names[e.target.dataset.hn]=v;else delete S.names[e.target.dataset.hn]}if(e.target.dataset.tool){if(e.target.checked)delete S.toolOff[e.target.dataset.tool];else S.toolOff[e.target.dataset.tool]=true}if(e.target.id==="pCnt")S.showCounts=e.target.checked;if(e.target.dataset.vn){try{localStorage.setItem("sm-voice",e.target.dataset.vn)}catch(_){}pickVoice();const was=S.voice;S.voice=true;say("Bonjour ! Je suis ta voix de super-héros.");S.voice=was}if(e.target.dataset.vw){if(e.target.checked)delete S.hideW[e.target.dataset.vw];else S.hideW[e.target.dataset.vw]=true}if(e.target.dataset.vt){if(e.target.checked)delete S.hideT[e.target.dataset.vt];else S.hideT[e.target.dataset.vt]=true}if(e.target.dataset.vx){if(e.target.checked)delete S.hideX[e.target.dataset.vx];else S.hideX[e.target.dataset.vx]=true}if(e.target.dataset.ph){loadPhoto(e.target.dataset.ph,e.target.files[0]);return}if(e.target.dataset.vw||e.target.dataset.vt||e.target.dataset.vx){save();renderParent();return}if(e.target.id==="pFree")S.freeDraw=e.target.checked;
+if(e.target.id==="azKey"||e.target.id==="azReg"||e.target.dataset.azv){
+  const cur=azCfg()||{key:"",region:"canadacentral",voice:"fr-CA-SylvieNeural"};
+  cur.key=$("azKey").value.trim();
+  cur.region=$("azReg").value.trim()||"canadacentral";
+  if(e.target.dataset.azv)cur.voice=e.target.dataset.azv;
+  S.azure=cur;
+  azCache.clear();
+  if(e.target.dataset.azv){const was=S.voice;S.voice=true;say("Bonjour ! Je suis prêt pour la mission de mathématiques.");S.voice=was}
+}
+save()});
 
 /* ---------- doigt appuyé : lire le texte ---------- */
 {let lp=null,eat=false;const skip=el=>el.closest(".illu,.tools canvas,#abSvg,#clk,#rg,#dlSvg,.pad,canvas,input,.zoom");
@@ -933,7 +1019,7 @@ function refreshUI(){try{if($("map").classList.contains("on"))renderMap();else i
 </script>
 <script>
 if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
-window.SMsync={push(){},pushPH(){},box(el){el.innerHTML='<h3 style="font-size:24px">Synchronisation</h3><p style="margin:0;font-size:15px">La synchronisation démarre quand l\'appareil est connecté à Internet. Reviens ici dans un instant.</p>'}};
+window.SMsync={push(){},pushPH(){},box(el){el.innerHTML='<h3 style="font-size:24px">Synchronisation</h3><p style="margin:0;font-size:15px">La synchronisation démarre quand l'appareil est connecté à Internet. Reviens ici dans un instant.</p>'}};
 </script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
