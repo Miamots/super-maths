@@ -859,7 +859,7 @@ function startMission(wid,tid,force){const w=WORLDS.find(x=>x.id===wid);curW=w;c
  const s0=tr?(force!=null?force:stepOf(wid,tid)):0;M={w,tr,step:s0,step0:s0,i:0,err:0,res:[],keys:new Set(),tries:0,lock:false,streak:0,miss:0,lit:0,rev:0};
  $("heroImg").src=pose("idle");
  $("city").innerHTML=Array.from({length:NQ},()=>`<div class="b" style="height:${R(45,100)}%">${"<i></i>".repeat(R(4,8))}</div>`).join("");
- M.intro=(S.intros&&S.intros.length&&Math.random()<.6)?P(S.intros).replace("[HÉROS]",heroName(curHero())):null;
+ {const hid=curHero().id,li=(S.intros||[]).filter(x=>!introH(x)||introH(x)===hid);M.intro=li.length&&Math.random()<.6?introT(P(li)).replace("[HÉROS]",heroName(curHero())):null}
  setLabel();show("play");nextQ(true);if(M.intro)flashFb(`<b>${esc(M.intro)}</b>`,false)}
 function pose(k){const h=curHero();return IMG(M&&M.armor&&h.armor?h.armor[k]:h[k])}
 function suitUp(){if(!curHero().armor||M.armor)return;M.armor=true;const a=$("arena");a.classList.remove("suit");void a.offsetWidth;a.classList.add("suit");tone(300,.4,"sawtooth",0,.06);tone(900,.3,"triangle",.15,.1)}
@@ -1302,14 +1302,18 @@ function probPrompt(lv,n,extra){return `Tu écris de petits problèmes de mathé
 - Pour parler de l'enfant, écris exactement [ENFANT]. Tu peux aussi utiliser Papa, Maman, Mamie, Papy, Grand-papa ou Grand-maman. Pas d'autre prénom.
 - Les héros sont des garçons. Rien d'épeurant ni de violent.${extra?"\n- "+extra:""}
 Réponds seulement en JSON : une liste d'objets {"texte": "...", "nombres": [a, b], "operation": "+" ou "-", "reponse": nombre}. Pour la soustraction, le premier nombre est le plus grand.`}
-function introsPrompt(){return `Écris 20 courtes phrases différentes, en français du Québec, pour lancer une mission de mathématiques dans un jeu de super-héros pour un garçon de 6-8 ans.
+function introsPrompt(){const hs=WORLDS.map(w=>{const h=HEROES.find(x=>x.id===w.hero);return `- ${h.id} : ${heroName(h)} (mission : ${w.name.toLowerCase()})`}).join("\n");return `Écris 20 courtes phrases différentes, en français du Québec, pour lancer une mission de mathématiques dans un jeu de super-héros pour un garçon de 6-8 ans. Voici les héros (tous des garçons), avec leur code :
+${hs}
+Écris 4 phrases pour chaque héros, adaptées à son nom et à sa mission.
 Règles :
-- Chaque phrase contient exactement une fois [HÉROS], qui sera remplacé par le nom du super-héros (toujours un garçon).
+- Chaque phrase contient exactement une fois [HÉROS] à la place du nom du héros (n'écris pas le nom lui-même).
 - Le héros demande l'aide de l'enfant en le tutoyant (« toi », « tu »), pour sauver ou réparer quelque chose dans la ville (pont, lumières, fusée, parc, etc.).
 - 15 mots au maximum, aucun chiffre, aucun nombre.
 - Joyeux et encourageant. Rien d'épeurant ni de violent.
-Réponds seulement en JSON : une liste de chaînes de caractères.`}
-function checkIntro(s,seen){if(typeof s!=="string")return "format illisible";const t=s.trim();
+Réponds seulement en JSON : une liste d'objets {"heros": "code", "texte": "..."}.`}
+const introT=x=>typeof x==="string"?x:(x&&x.t)||"";const introH=x=>typeof x==="string"?null:x&&x.h;
+const introShow=x=>{const h=HEROES.find(y=>y.id===introH(x));return introT(x).replace("[HÉROS]",h?heroName(h):heroName(HEROES[1]))};
+function checkIntro(s,seen){if(s&&typeof s==="object")s=s.texte;if(typeof s!=="string")return "format illisible";let t=s.trim();HEROES.forEach(h=>{t=t.split(heroName(h)).join("[HÉROS]")});
  if((t.match(/\[HÉROS\]/g)||[]).length!==1)return "le nom du héros manque";if(/\d/.test(t)||/\b(deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|vingt|cent|mille)\b/i.test(t))return "contient un nombre";
  if(t.split(/\s+/).length>18||t.length>120)return "trop long";if(BAD.test(t))return "contenu pas adapté";const n=normP(t);if(seen.has(n))return "déjà gardée";seen.add(n);return null}
 function bilanPrompt(r){const lines=[`Réponses des 7 derniers jours : ${r.tot}. Réussies du premier coup : ${pct(r.ff,r.tot)} %.`].concat(r.items.map(i=>`${i.t} : ${i.d}`));
@@ -1335,16 +1339,16 @@ function renderAtelier(){const el=$("atelBody");if(!el)return;S.aiProbs=S.aiProb
   ${S.aiBilan&&S.aiBilan.txt?`<div class="rcard"><p class="rnote">Rédigé par Gemini à partir des chiffres de l'app, le ${new Date(S.aiBilan.t).toLocaleDateString("fr-CA",{day:"numeric",month:"long"})}.</p><div class="abil">${esc(S.aiBilan.txt).replace(/^(Cette semaine|À surveiller|À essayer hors écran)\s*:?\s*$/gm,"<b>$1</b>").replace(/\n/g,"<br>")}</div><button class="tb" id="atBilCopy">Copier</button></div>`:""}`}
  if(AT.tab==="intro"){b=`<p class="rnote">Gemini propose des phrases pour lancer une mission. L'app garde seulement celles qui sont courtes, sans nombre et qui nomment le héros. Tu décoches celles que tu n'aimes pas.</p>
   <button class="btn" id="atInt" ${AT.busy?"disabled":""}>Demander 20 intros</button>${busy}${msg}
-  ${AT.intC.length?`<h4 class="th4">À approuver</h4>${AT.intC.map((t,i)=>`<label class="tog acand"><input type="checkbox" data-ic="${i}" checked><span>${esc(t.replace("[HÉROS]","Éclair Bleu"))}</span></label>`).join("")}<button class="btn" id="atIntKeep">Garder</button>`:""}
-  ${AT.intR.length?`<details class="tmore"><summary>Refusées par l'app (${AT.intR.length})</summary>${AT.intR.map(x=>`<p class="arej">${esc(String(x.s))}<br><small>Raison : ${esc(x.r)}</small></p>`).join("")}</details>`:""}
-  <h4 class="th4">Intros gardées (${S.intros.length})</h4>${S.intros.map((t,i)=>`<div class="akept"><span>${esc(t.replace("[HÉROS]","Éclair Bleu"))}</span><button class="tb" data-idel="${i}" aria-label="Retirer">✕</button></div>`).join("")||"<p class='rnote'>Aucune pour l'instant.</p>"}`}
+  ${AT.intC.length?`<h4 class="th4">À approuver</h4>${AT.intC.map((t,i)=>`<label class="tog acand"><input type="checkbox" data-ic="${i}" checked><span>${esc(introShow(t))}</span></label>`).join("")}<button class="btn" id="atIntKeep">Garder</button>`:""}
+  ${AT.intR.length?`<details class="tmore"><summary>Refusées par l'app (${AT.intR.length})</summary>${AT.intR.map(x=>`<p class="arej">${esc(introShow(x.s))}<br><small>Raison : ${esc(x.r)}</small></p>`).join("")}</details>`:""}
+  <h4 class="th4">Intros gardées (${S.intros.length})</h4>${S.intros.map((t,i)=>`<div class="akept"><span>${esc(introShow(t))}</span><button class="tb" data-idel="${i}" aria-label="Retirer">✕</button></div>`).join("")||"<p class='rnote'>Aucune pour l'instant.</p>"}`}
  el.innerHTML=`<div class="trow">${tabs}</div>${b}`}
 async function atGenProbs(){const lv=probLevel();AT.busy=true;AT.msg="";AT.cand=[];AT.rej=[];renderAtelier();
  try{const t=await askAI(probPrompt(lv,8));const arr=parseJSON(t);if(!Array.isArray(arr))throw new Error("format");const seen=new Set((S.aiProbs||[]).map(p=>normP(p.txt)));
   arr.forEach(p=>{const c=checkProb(p,lv,seen);if(c.ok)AT.cand.push(c.p);else AT.rej.push(c)});if(!AT.cand.length)AT.msg="Aucun problème n'a passé la vérification. Réessaie."}
  catch(e){AT.msg=String(e&&e.message)==="format"?"La réponse de l'IA était illisible. Réessaie.":aiErr(e)}AT.busy=false;renderAtelier()}
 async function atGenIntros(){AT.busy=true;AT.msg="";AT.intC=[];AT.intR=[];renderAtelier();
- try{const arr=parseJSON(await askAI(introsPrompt()));if(!Array.isArray(arr))throw new Error("format");const seen=new Set((S.intros||[]).map(normP));arr.forEach(s=>{const r=checkIntro(s,seen);if(r)AT.intR.push({s,r});else AT.intC.push(s.trim())});if(!AT.intC.length)AT.msg="Aucune intro n'a passé la vérification. Réessaie."}
+ try{const arr=parseJSON(await askAI(introsPrompt()));if(!Array.isArray(arr))throw new Error("format");const seen=new Set((S.intros||[]).map(x=>normP(introT(x))));arr.forEach(s=>{const r=checkIntro(s,seen);const hid=s&&typeof s==="object"&&HEROES.some(h=>h.id===s.heros)?s.heros:null;let t=String(s&&typeof s==="object"?s.texte:s).trim();HEROES.forEach(h=>{t=t.split(heroName(h)).join("[HÉROS]")});if(r)AT.intR.push({s:t,r});else AT.intC.push(hid?{h:hid,t}:t)});if(!AT.intC.length)AT.msg="Aucune intro n'a passé la vérification. Réessaie."}
  catch(e){AT.msg=String(e&&e.message)==="format"?"La réponse de l'IA était illisible. Réessaie.":aiErr(e)}AT.busy=false;renderAtelier()}
 async function atBilan(){const r=analyse(7);AT.busy=true;AT.msg="";renderAtelier();
  try{let t=String(await askAI(bilanPrompt(r))||"").replace(/[*#_`]/g,"").trim();const w=t.split(/\s+/);if(w.length>170)t=w.slice(0,160).join(" ")+"…";if(!t)throw new Error("format");S.aiBilan={t:Date.now(),txt:t};save()}
